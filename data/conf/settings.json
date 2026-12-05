@@ -1,7 +1,7 @@
 {
     "app": {
         "name": "Vebiora-ai",
-        "version": "Alpha 0.1.0",
+        "version": "0.1.0-alpha",
         "models_path": "/mnt/c/AI/llama.cpp/models",
         "data_path": "/home/lococo/Workspace/ai_agent/data",
         "memory_path": "/home/lococo/Workspace/ai_agent/data/memories"
@@ -29,12 +29,8 @@
             "description": "Save the memory of the chat."
         },
         {
-            "name": "load",
-            "description": "Load the memory of a saved chat."
-        },
-        {
-            "name": "mode",
-            "description": "Change the mode of the model."
+            "name": "chat",
+            "description": "use "
         },
         {
             "name": "thinking",

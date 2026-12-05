@@ -9,19 +9,15 @@ import requests
 ## from imports
 if __package__:
     from ..utils.animation import thinking_animation
-    from ..utils.setups import setup_logging
 else:
     ## Support running this file directly, when Python has no package context.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
     from app.utils.animation import thinking_animation
-    from app.utils.setups import setup_logging
 
 ## path construction
 config_path = Path(__file__).resolve().parent.parent.parent / "data" / "conf"
 
 ## Functions
-Verbose_mode = False
-logger = setup_logging(verbose = Verbose_mode)
 apis = {}
 
 
@@ -50,8 +46,9 @@ def _is_provider_available(config):
 
 ## brain class
 class Brain:
-    def __init__(self, short_memory):
+    def __init__(self, short_memory, logger):
         self.short_memory = short_memory
+        self.logger = logger
         self.mode = "default" ## Sets the default mode
         self.base_url = None 
         self.api_key = None ## gets api key
@@ -63,7 +60,7 @@ class Brain:
 
         self.base_url = config['base_url']
         self.model = config['model']
-        self.api_key = config['api_key']
+        self.api_key = config.get("api_key")
 
         setting_data['agent']['provider'] = provider
 
@@ -79,7 +76,7 @@ class Brain:
         print("Available:", available_apis)
 
         if not available_apis:
-            logger.error(f"No providers are configured. Check {config_path / 'API.json'}.")
+            self.logger.error(f"No providers are configured. Check {config_path / 'API.json'}.")
             return None
         
         selected_provider = input("Select provider: ").strip()
@@ -88,7 +85,7 @@ class Brain:
         
 
         if selected_provider not in available_apis:
-            logger.error("Provider not found or API key missing.")
+            self.logger.error("Provider not found or API key missing.")
             return None
 
         self._set_provider(selected_provider)
@@ -96,7 +93,7 @@ class Brain:
         with open(config_path / 'settings.json', "w", encoding='utf-8') as f:
             json.dump(setting_data, f, indent=4)
 
-        logger.debug("Changed API provider to %s", selected_provider)
+        self.logger.debug("Changed API provider to %s", selected_provider)
         return selected_provider
         
 
@@ -122,16 +119,24 @@ class Brain:
     ## converts raw data in json style
     def convert_data(self, content):
         if isinstance(content, bytes):
-            content = content.decode('utf-8')
+            content = content.decode('utf-8', errors="replace")
+
         content = content.strip()
+
+        if not content or content.startswith(":"):
+            return None
 
         if content.startswith("data:"):
             content = content.removeprefix("data: ").strip()
 
         if content == "[DONE]":
             return None
-        
-        return json.loads(content)
+
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError:
+            self.logger.warning("Invalid SSE JSON seseved: %s", content[:300])
+            return None
 
     ## takes a request with specific settings and act like modes
     def Ask(self, user_input, on_chunk=None):
@@ -156,13 +161,9 @@ class Brain:
             )
         ):
             raise RuntimeError("A  valid API key is required.")
-
-
-        if Verbose_mode == False:
-            print()
-
-        logger.debug("getting request data from settings")
-        logger.debug(f"Brain called a request with mode={self.mode}")
+        
+        self.logger.debug("getting request data from settings")
+        self.logger.debug(f"Brain called a request with mode={self.mode}")
         
         mode = self.mode ## we get the passed mode
 
@@ -218,21 +219,43 @@ class Brain:
             
                 response.raise_for_status() ## gets the web status
                 for content in response.iter_lines():
-                    if content == b'':
+                    if not content:
                         continue
-                    if content == b'data: [DONE]':
-                        break
 
-                    delta = self.convert_data(content)['choices'][0]['delta']
-                    text = delta.get('content')
-                    reasoning = delta.get('reasoning_content')
-                    
-                    # print(self.convert_data(content)) ## this is for debugging
-                    if text:
-                        sections.append(text)
+                    data = self.convert_data(content)
 
-                    if reasoning:
-                        reasoning_sections.append(reasoning)
+                    if data is None:
+                        if content.strip() == b"data: [DONE]":
+                            break
+                        continue
+
+                    if "error" in data:
+                        error  = data["error"]
+                        raise RuntimeError("LLM server error: %s", error)
+
+                    choices = data.get("choices")
+
+                    if not choices:
+                        self.logger.debug("SSE event without choices: %s", data)
+
+                    for choice in choices:
+
+                        delta = choice.get("delta") or {}
+
+                        text = delta.get('content')
+
+                        reasoning = delta.get('reasoning_content')
+                        
+                        # print(self.convert_data(content)) ## this is for debugging
+                        
+                        if text:
+                            sections.append(text)
+
+                            if on_chunk:
+                                on_chunk(text)
+
+                        if reasoning:
+                            reasoning_sections.append(reasoning)
 
                 
                 self.short_memory.Add({"role": "assistant", "content": "".join(sections)}) ## ads it's own content so the ai will remember what he said
@@ -246,23 +269,23 @@ class Brain:
             
 
         except requests.exceptions.Timeout as e:
-                    logger.error("AI request time out.")
+                    self.logger.error("AI request time out.")
                     raise TimeoutError("The AI service timed out. Please try again.") from e
         
         except requests.exceptions.ConnectionError as e:
-            logger.error("Could not connect to AI service (provider='%s', endpoint='%s'): %s", setting_data['agent']['provider'], self.base_url, e)
+            self.logger.error("Could not connect to AI service (provider='%s', endpoint='%s'): %s", setting_data['agent']['provider'], self.base_url, e)
             raise RuntimeError(f"Unable to connect to the AI service ({setting_data['agent']['provider']})."
                                "Check internet connetion and API endpoint")
 
         except requests.exceptions.HTTPError as e:
             status = e.response.status_code if e.response is not None else "unknown"
-            logger.critical("AI service returned an HTTP error (provider='%s', status='%s')", setting_data['agent']['provider'], status)
+            self.logger.critical("AI service returned an HTTP error (provider='%s', status='%s')", setting_data['agent']['provider'], status)
             raise RuntimeError(f"The AI service returned an HTTP error ({status}).") from e
  
         finally:
             stop_animation.set()
             thinking_thread.join()
-            logger.debug("Brain added user_input in memory")
-            logger.debug(f"Received response with model={self.model}")
-            logger.debug("Brain added assistant content in memory\n")
+            self.logger.debug("Brain added user_input in memory")
+            self.logger.debug(f"Received response with model={self.model}")
+            self.logger.debug("Brain added assistant content in memory\n")
            

@@ -1,16 +1,17 @@
 import json
-import urllib.request
-import zipfile
 import os
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
 
 APP_NAME = "Vebiora-ai"
 VERSION = "v0.1.0-Beta"
 URL = f"https://github.com/Vebiora/vebiora/releases/download/{VERSION}/app.zip"
 ZIP_FILE = "app.zip"
-default_path = Path(__file__).resolve().parent.parent
+default_path = Path.home() / ".local" / "share"
 
+launching_path = "/usr/local/bin"
 
 def create_settings(config_dir, model_path, data_path, memory_path, llama_, provider_api, runtime_path=None):
 
@@ -256,7 +257,7 @@ def get_app(app_dir):
 
 def Create_file(location, name,content):
     try:
-        with open(location / name, "w", encoding='utf-8') as file:
+        with open(f"{location}/{name}", "w", encoding='utf-8') as file:
             file.write(content)
     except FileExistsError:
         print("\033[91mError: file already exists.\033[0m")
@@ -340,6 +341,13 @@ def main():
     print(f"Created: {config_path / 'Settings.json'}")
     print(f"Created: {config_path / 'API.conf'}")
     get_app(app_dir=app_path)
+    launcher = f"""#!/bin/sh
+    APP_DIR="{app_path}"
+    exec "$APP_DIR/.venv/bin/activate" "$APP_DIR/main.py" "$@"
+    """
+    Create_file(launching_path, APP_NAME, launcher)
+    os.chmod(f"{launching_path}/{APP_NAME}", 0o755)
+    
     
 if __name__ == "__main__":
     if len(sys.argv) == 1:
