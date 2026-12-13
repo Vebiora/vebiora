@@ -39,4 +39,3 @@ Thumbs.db
 **/__init__.py
 
 # Sensitive configuration
-data/conf/API.json
