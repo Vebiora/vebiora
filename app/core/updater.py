@@ -112,7 +112,7 @@ class Updater:
 
         return major * 1_000_000_000 + minor * 1_000_000 + patch * 1_000 + release
 
-    def CompareVersions(self, allow_prereleases=False):
+    def CompareVersions(self, allow_prereleases=True):
         value_versions = [] 
 
         github = self.get_repo()
